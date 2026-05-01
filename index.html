@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Voxel World</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; touch-action: none; }
+body { background: #000; font-family: monospace; }
+canvas { display: block; touch-action: none; }
+
+#overlay {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.8);
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  color: #fff; z-index: 200;
+}
+#overlay h1 { font-size: clamp(1.5rem,5vw,2.5rem); margin-bottom: 1rem; text-shadow: 2px 2px #000; }
+#overlay p { font-size: clamp(0.75rem,3vw,1rem); color: #ccc; margin-bottom: 0.3rem; text-align: center; padding: 0 1rem; }
+#overlay button {
+  margin-top: 1.5rem; padding: 0.9rem 2.5rem;
+  font-size: clamp(1rem,4vw,1.3rem); cursor: pointer;
+  background: #4a4; border: none; color: #fff; border-radius: 6px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#crosshair {
+  position: fixed; top: 50%; left: 50%;
+  transform: translate(-50%,-50%);
+  pointer-events: none; color: #fff; font-size: 1.4rem;
+  text-shadow: 1px 1px 2px #000; display: none; user-select: none;
+}
+
+/* hotbar */
+#hotbar {
+  position: fixed; bottom: max(16px, env(safe-area-inset-bottom, 16px));
+  left: 50%; transform: translateX(-50%);
+  display: none; gap: 5px; z-index: 50;
+}
+.slot {
+  width: clamp(44px,10vw,56px); height: clamp(44px,10vw,56px);
+  border: 2px solid #888; background: rgba(0,0,0,0.65);
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  color: #fff; font-size: 0.6rem; border-radius: 4px; gap: 2px;
+  -webkit-tap-highlight-color: transparent; user-select: none;
+}
+.slot.active { border-color: #ff0; box-shadow: 0 0 6px #ff0; }
+.slot-icon { width: 26px; height: 26px; border-radius: 3px; }
+
+/* mobile controls */
+#mobileUI {
+  display: none; position: fixed; inset: 0;
+  pointer-events: none; z-index: 40;
+}
+
+#joystickZone {
+  position: absolute; left: 20px;
+  bottom: max(110px, calc(env(safe-area-inset-bottom,0px) + 110px));
+  width: 140px; height: 140px; pointer-events: all;
+}
+#joystickBase {
+  width: 140px; height: 140px; border-radius: 50%;
+  background: rgba(255,255,255,0.12); border: 2px solid rgba(255,255,255,0.3);
+  position: relative;
+}
+#joystickKnob {
+  width: 60px; height: 60px; border-radius: 50%;
+  background: rgba(255,255,255,0.45);
+  position: absolute; top: 40px; left: 40px;
+  transition: none;
+}
+
+#rightTouchZone {
+  position: absolute; right: 0; top: 0;
+  width: 60%; height: calc(100% - 140px);
+  pointer-events: all;
+}
+
+#btnJump {
+  position: absolute; right: 24px;
+  bottom: max(120px, calc(env(safe-area-inset-bottom,0px) + 120px));
+  width: 70px; height: 70px; border-radius: 50%;
+  background: rgba(80,160,255,0.65); border: 2px solid rgba(255,255,255,0.4);
+  color: #fff; font-size: 1.3rem; display: flex; align-items: center; justify-content: center;
+  pointer-events: all; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+#btnBreak {
+  position: absolute; right: 110px;
+  bottom: max(120px, calc(env(safe-area-inset-bottom,0px) + 120px));
+  width: 58px; height: 58px; border-radius: 50%;
+  background: rgba(255,80,80,0.65); border: 2px solid rgba(255,255,255,0.3);
+  color: #fff; font-size: 0.7rem; display: flex; align-items: center; justify-content: center;
+  pointer-events: all; user-select: none; -webkit-tap-highlight-color: transparent;
+  text-align: center;
+}
+#btnPlace {
+  position: absolute; right: 24px;
+  bottom: max(200px, calc(env(safe-area-inset-bottom,0px) + 200px));
+  width: 58px; height: 58px; border-radius: 50%;
+  background: rgba(80,200,80,0.65); border: 2px solid rgba(255,255,255,0.3);
+  color: #fff; font-size: 0.7rem; display: flex; align-items: center; justify-content: center;
+  pointer-events: all; user-select: none; -webkit-tap-highlight-color: transparent;
+  text-align: center;
+}
+
+#hud {
+  position: fixed; top: max(10px, env(safe-area-inset-top,10px)); left: 12px;
+  color: #fff; font-size: 0.72rem;
+  text-shadow: 1px 1px 2px #000; display: none; line-height: 1.7; z-index: 50;
+}
+
+/* mob health bars */
+.healthbar-canvas { display: none; }
+</style>
+</head>
+<body>
+
+<div id="overlay">
+  <h1>🌍 Voxel World</h1>
+  <p id="pcHint">WASD 移動 &nbsp; Space ジャンプ &nbsp; 左クリック 破壊 &nbsp; 右クリック 設置</p>
+  <p id="spHint" style="display:none">バーチャルスティックで移動 &nbsp; 右スワイプで視点<br>🔴破壊 &nbsp; 🟢設置 &nbsp; 🔵ジャンプ</p>
+  <p>1〜6キー または スロットタップ でブロック選択</p>
+  <button id="startBtn">▶ スタート</button>
+</div>
+
+<div id="crosshair">✛</div>
+
+<div id="hotbar">
+  <div class="slot active" data-block="1"><div class="slot-icon" style="background:linear-gradient(135deg,#5a8a3c,#7ab850)"></div>草</div>
+  <div class="slot" data-block="2"><div class="slot-icon" style="background:linear-gradient(135deg,#7a5230,#9b6540)"></div>土</div>
+  <div class="slot" data-block="3"><div class="slot-icon" style="background:linear-gradient(135deg,#666,#999)"></div>石</div>
+  <div class="slot" data-block="4"><div class="slot-icon" style="background:linear-gradient(135deg,#c8b46e,#e0cc80)"></div>砂</div>
+  <div class="slot" data-block="5"><div class="slot-icon" style="background:linear-gradient(135deg,#6b4226,#8b5a2b)"></div>木</div>
+  <div class="slot" data-block="6"><div class="slot-icon" style="background:linear-gradient(135deg,#3a6b2a,#4e8c3a)"></div>葉</div>
+</div>
+
+<div id="mobileUI">
+  <div id="joystickZone">
+    <div id="joystickBase"><div id="joystickKnob"></div></div>
+  </div>
+  <div id="rightTouchZone"></div>
+  <div id="btnJump">⬆</div>
+  <div id="btnBreak">🔴<br>破壊</div>
+  <div id="btnPlace">🟢<br>設置</div>
+</div>
+
+<div id="hud">
+  <div id="posInfo">座標: -</div>
+  <div id="blockInfo">注目: -</div>
+  <div id="mobInfo">モブ: -</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+// ── detect mobile ──
+const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+  ('ontouchstart' in window && navigator.maxTouchPoints > 1);
+
+if (isMobile) {
+  document.getElementById('pcHint').style.display = 'none';
+  document.getElementById('spHint').style.display = 'block';
+}
+
+// ── constants ──
+const WORLD_W = 64, WORLD_D = 64, MAX_H = 32;
+const GRAVITY = -20, JUMP_VEL = 8, PLAYER_H = 1.75, PLAYER_W = 0.38;
+const REACH = 5;
+
+const BLOCK_NAMES = ['','草','土','石','砂','木','葉'];
+const BLOCK_COLORS = [
+  null,
+  [0x5a9e3a, 0x7ab850],
+  [0x7a5230, 0x9b6540],
+  [0x666666, 0x999999],
+  [0xc8b46e, 0xe0cc80],
+  [0x6b4226, 0x8b5a2b],
+  [0x3a6b2a, 0x4e8c3a],
+];
+
+// ── noise ──
+function hash2(x,y){
+  let h=(x*1619+y*31337)^(x*31337+y*1619);
+  h=(h^(h>>>13))*0x45d9f3b;
+  return((h^(h>>>15))&0x7fffffff)/0x7fffffff;
+}
+function smoothNoise(x,y){
+  const xi=Math.floor(x),yi=Math.floor(y),fx=x-xi,fy=y-yi;
+  const u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy);
+  return hash2(xi,yi)*(1-u)*(1-v)+hash2(xi+1,yi)*u*(1-v)+
+         hash2(xi,yi+1)*(1-u)*v+hash2(xi+1,yi+1)*u*v;
+}
+function fbm(x,y,oct=4){
+  let val=0,amp=1,freq=1,tot=0;
+  for(let i=0;i<oct;i++){val+=smoothNoise(x*freq,y*freq)*amp;tot+=amp;amp*=.5;freq*=2;}
+  return val/tot;
+}
+
+// ── voxels ──
+const voxels=[];
+for(let x=0;x<WORLD_W;x++){voxels[x]=[];for(let y=0;y<=MAX_H;y++)voxels[x][y]=new Uint8Array(WORLD_D);}
+function getBlock(x,y,z){if(x<0||x>=WORLD_W||y<0||y>MAX_H||z<0||z>=WORLD_D)return 0;return voxels[x][y][z];}
+function setBlock(x,y,z,t){if(x<0||x>=WORLD_W||y<0||y>MAX_H||z<0||z>=WORLD_D)return;voxels[x][y][z]=t;}
+
+// ── terrain ──
+function generateTerrain(){
+  const sc=0.06;
+  for(let x=0;x<WORLD_W;x++){
+    for(let z=0;z<WORLD_D;z++){
+      const h=Math.floor(fbm(x*sc+.5,z*sc+.5)*14)+4;
+      setBlock(x,0,z,3);
+      for(let y=1;y<h-3;y++)setBlock(x,y,z,3);
+      for(let y=Math.max(1,h-3);y<h;y++)setBlock(x,y,z,2);
+      setBlock(x,h,z,h>=6?1:4);
+      if(h>=6&&hash2(x*7,z*13)>0.92){
+        const th=4+Math.floor(hash2(x*3,z*3)*3);
+        for(let dy=1;dy<=th;dy++)setBlock(x,h+dy,z,5);
+        for(let lx=-2;lx<=2;lx++)for(let lz=-2;lz<=2;lz++)for(let ly=th-1;ly<=th+1;ly++)
+          if(Math.abs(lx)+Math.abs(lz)+Math.abs(ly-th)<=3&&!(lx===0&&lz===0)&&!getBlock(x+lx,h+ly,z+lz))
+            setBlock(x+lx,h+ly,z+lz,6);
+      }
+    }
+  }
+}
+
+// ── renderer ──
+const renderer=new THREE.WebGLRenderer({antialias:false});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87ceeb);
+scene.fog=new THREE.Fog(0x87ceeb,30,80);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.05,200);
+
+const sun=new THREE.DirectionalLight(0xffffff,1.2);
+sun.position.set(30,60,20); scene.add(sun);
+scene.add(new THREE.AmbientLight(0x88aacc,0.6));
+
+// ── meshes ──
+const meshes=[null];
+const dummy=new THREE.Object3D();
+function rebuildMeshes(){
+  const counts=new Array(7).fill(0);
+  for(let x=0;x<WORLD_W;x++)for(let y=0;y<=MAX_H;y++)for(let z=0;z<WORLD_D;z++){const b=getBlock(x,y,z);if(b)counts[b]++;}
+  const geo=new THREE.BoxGeometry(1,1,1);
+  for(let t=1;t<=6;t++){
+    if(meshes[t]){scene.remove(meshes[t]);meshes[t].geometry&&meshes[t].geometry.dispose();meshes[t]=null;}
+    if(!counts[t])continue;
+    const [c1,c2]=BLOCK_COLORS[t];
+    const mats=[
+      new THREE.MeshLambertMaterial({color:c1}),new THREE.MeshLambertMaterial({color:c1}),
+      new THREE.MeshLambertMaterial({color:c2}),new THREE.MeshLambertMaterial({color:c1}),
+      new THREE.MeshLambertMaterial({color:c1}),new THREE.MeshLambertMaterial({color:c1}),
+    ];
+    const mesh=new THREE.InstancedMesh(geo,mats,counts[t]);
+    mesh.frustumCulled=false;
+    let idx=0;
+    for(let x=0;x<WORLD_W;x++)for(let y=0;y<=MAX_H;y++)for(let z=0;z<WORLD_D;z++){
+      if(getBlock(x,y,z)!==t)continue;
+      dummy.position.set(x+.5,y+.5,z+.5);dummy.updateMatrix();
+      mesh.setMatrixAt(idx++,dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate=true;
+    meshes[t]=mesh; scene.add(mesh);
+  }
+}
+
+// ── highlight ──
+const hlBox=new THREE.Mesh(
+  new THREE.BoxGeometry(1.02,1.02,1.02),
+  new THREE.MeshBasicMaterial({color:0x000000,wireframe:true,transparent:true,opacity:0.5})
+);
+hlBox.visible=false; scene.add(hlBox);
+
+// ── player state ──
+const playerPos=new THREE.Vector3();
+const vel=new THREE.Vector3();
+let onGround=false;
+const keys={};
+let yaw=0, pitch=0; // radians, for mobile look
+
+// camera container (for mobile: manually apply yaw/pitch)
+const camPivot=new THREE.Object3D();
+scene.add(camPivot);
+camPivot.add(camera);
+
+// ── pointer lock (desktop) ──
+let plControls=null;
+let locked=false;
+if(!isMobile){
+  plControls=new PointerLockControls(camera,renderer.domElement);
+  // detach camera from pivot for plControls
+  scene.remove(camPivot);
+  scene.add(plControls.getObject());
+  plControls.addEventListener('lock',()=>{ locked=true; showHUD(); });
+  plControls.addEventListener('unlock',()=>{ locked=false; showOverlay(); });
+}
+
+function showHUD(){
+  document.getElementById('overlay').style.display='none';
+  document.getElementById('crosshair').style.display='block';
+  document.getElementById('hotbar').style.display='flex';
+  document.getElementById('hud').style.display='block';
+  if(isMobile) document.getElementById('mobileUI').style.display='block';
+}
+function showOverlay(){
+  if(!isMobile){
+    document.getElementById('overlay').style.display='flex';
+    document.getElementById('crosshair').style.display='none';
+    document.getElementById('hotbar').style.display='none';
+    document.getElementById('hud').style.display='none';
+  }
+}
+
+document.getElementById('startBtn').addEventListener('click',()=>{
+  if(isMobile){ locked=true; showHUD(); }
+  else plControls.lock();
+});
+
+// ── mob system ──
+const MOB_TYPES = {
+  sheep: { color: 0xffffff, bodyColor: 0xdddddd, name: '羊', hp: 8,  speed: 2, hostile: false, size:[0.9,0.9,0.6] },
+  zombie:{ color: 0x3a8a3a, bodyColor: 0x3a5a8a, name: 'ゾンビ', hp: 20, speed: 2.8, hostile: true,  size:[0.6,1.8,0.4] },
+  cow:   { color: 0xccaa66, bodyColor: 0x885533, name: '牛',  hp: 10, speed: 1.8, hostile: false, size:[1.1,1.0,0.7] },
+};
+
+const mobs=[];
+let mobIdCounter=0;
+
+function surfaceY(x,z){
+  const bx=Math.floor(x),bz=Math.floor(z);
+  for(let y=MAX_H;y>=0;y--) if(getBlock(bx,y,bz)) return y+1;
+  return 1;
+}
+
+function spawnMob(type,x,z){
+  const def=MOB_TYPES[type];
+  const y=surfaceY(x,z);
+  const group=new THREE.Group();
+  // body
+  const bodyGeo=new THREE.BoxGeometry(...def.size);
+  const bodyMesh=new THREE.Mesh(bodyGeo,new THREE.MeshLambertMaterial({color:def.bodyColor}));
+  bodyMesh.position.y=def.size[1]*0.5;
+  group.add(bodyMesh);
+  // head
+  const hSize=def.size[0]*0.7;
+  const headGeo=new THREE.BoxGeometry(hSize,hSize,hSize);
+  const headMesh=new THREE.Mesh(headGeo,new THREE.MeshLambertMaterial({color:def.color}));
+  headMesh.position.y=def.size[1]+hSize*0.5;
+  group.add(headMesh);
+  // eyes
+  const eyeGeo=new THREE.BoxGeometry(hSize*0.18,hSize*0.15,0.05);
+  const eyeMat=new THREE.MeshBasicMaterial({color:0x111111});
+  [-1,1].forEach(side=>{
+    const eye=new THREE.Mesh(eyeGeo,eyeMat);
+    eye.position.set(side*hSize*0.22, def.size[1]+hSize*0.55, hSize*0.5+0.01);
+    group.add(eye);
+  });
+  group.position.set(x,y,z);
+  scene.add(group);
+
+  // health bar (sprite)
+  const canvas=document.createElement('canvas');
+  canvas.width=64; canvas.height=8;
+  const hbTex=new THREE.CanvasTexture(canvas);
+  const hbMat=new THREE.SpriteMaterial({map:hbTex,depthTest:false});
+  const hbSprite=new THREE.Sprite(hbMat);
+  hbSprite.scale.set(1.5,0.2,1);
+  hbSprite.position.y=def.size[1]+hSize+0.4;
+  group.add(hbSprite);
+
+  const mob={
+    id: mobIdCounter++, type, def, group, headMesh,
+    pos: new THREE.Vector3(x,y,z),
+    vel: new THREE.Vector3(),
+    hp: def.hp, maxHp: def.hp,
+    onGround: false,
+    aiTimer: Math.random()*2,
+    wanderDir: new THREE.Vector3(Math.random()-0.5,0,Math.random()-0.5).normalize(),
+    hbCanvas: canvas, hbTex, hbSprite,
+    dead: false,
+  };
+  updateHealthBar(mob);
+  mobs.push(mob);
+  return mob;
+}
+
+function updateHealthBar(mob){
+  const ctx=mob.hbCanvas.getContext('2d');
+  ctx.clearRect(0,0,64,8);
+  ctx.fillStyle='#500';
+  ctx.fillRect(0,0,64,8);
+  ctx.fillStyle= mob.hp/mob.maxHp > 0.5 ? '#0c0' : (mob.hp/mob.maxHp > 0.25 ? '#cc0' : '#c00');
+  ctx.fillRect(0,0,Math.round(64*mob.hp/mob.maxHp),8);
+  mob.hbTex.needsUpdate=true;
+}
+
+function removeMob(mob){
+  scene.remove(mob.group);
+  mob.dead=true;
+}
+
+// spawn initial mobs
+function spawnInitialMobs(){
+  const cx=WORLD_W/2, cz=WORLD_D/2;
+  for(let i=0;i<6;i++) spawnMob('sheep', cx+Math.random()*20-10, cz+Math.random()*20-10);
+  for(let i=0;i<3;i++) spawnMob('cow',   cx+Math.random()*20-10, cz+Math.random()*20-10);
+  for(let i=0;i<4;i++) spawnMob('zombie',cx+Math.random()*30-15, cz+Math.random()*30-15);
+}
+
+// ── mob AI ──
+function updateMobAI(mob, dt, playerPos){
+  if(mob.dead) return;
+  mob.aiTimer-=dt;
+
+  const dx=playerPos.x-mob.pos.x, dz=playerPos.z-mob.pos.z;
+  const distToPlayer=Math.sqrt(dx*dx+dz*dz);
+
+  if(mob.aiTimer<=0){
+    mob.aiTimer=1+Math.random()*2;
+    if(mob.def.hostile && distToPlayer<16){
+      // chase
+      mob.wanderDir.set(dx,0,dz).normalize();
+    } else if(!mob.def.hostile){
+      // random wander
+      if(Math.random()<0.3) mob.wanderDir.set(0,0,0); // stand still
+      else mob.wanderDir.set(Math.random()-0.5,0,Math.random()-0.5).normalize();
+    } else {
+      mob.wanderDir.set(Math.random()-0.5,0,Math.random()-0.5).normalize();
+    }
+  }
+
+  // move
+  const speed= (mob.def.hostile && distToPlayer<14) ? mob.def.speed : mob.def.speed*0.6;
+  mob.vel.x=mob.wanderDir.x*speed;
+  mob.vel.z=mob.wanderDir.z*speed;
+  mob.vel.y+=GRAVITY*dt;
+
+  // collision y
+  mob.pos.y+=mob.vel.y*dt;
+  const sy=surfaceY(mob.pos.x,mob.pos.z);
+  if(mob.pos.y<=sy){mob.pos.y=sy;mob.vel.y=0;mob.onGround=true;}
+  else mob.onGround=false;
+
+  // collision xz (simple: stop if solid ahead)
+  const nx=mob.pos.x+mob.vel.x*dt;
+  if(!getBlock(Math.floor(nx),Math.floor(mob.pos.y),Math.floor(mob.pos.z))&&
+     !getBlock(Math.floor(nx),Math.floor(mob.pos.y+1),Math.floor(mob.pos.z))){
+    mob.pos.x=nx;
+  } else { mob.vel.x=0; mob.wanderDir.x*=-1; }
+
+  const nz=mob.pos.z+mob.vel.z*dt;
+  if(!getBlock(Math.floor(mob.pos.x),Math.floor(mob.pos.y),Math.floor(nz))&&
+     !getBlock(Math.floor(mob.pos.x),Math.floor(mob.pos.y+1),Math.floor(nz))){
+    mob.pos.z=nz;
+  } else { mob.vel.z=0; mob.wanderDir.z*=-1; }
+
+  // clamp world
+  mob.pos.x=Math.max(0.5,Math.min(WORLD_W-0.5,mob.pos.x));
+  mob.pos.z=Math.max(0.5,Math.min(WORLD_D-0.5,mob.pos.z));
+
+  // face direction
+  if(mob.wanderDir.lengthSq()>0.01)
+    mob.group.rotation.y=Math.atan2(mob.wanderDir.x,mob.wanderDir.z);
+
+  // leg animation
+  const legSwing=Math.sin(Date.now()*0.005*mob.def.speed)*0.3;
+  mob.headMesh.rotation.x=mob.def.hostile && distToPlayer<14 ? 0.3 : 0;
+
+  mob.group.position.copy(mob.pos);
+
+  // attack player
+  if(mob.def.hostile && distToPlayer<1.8){
+    // visual flash only (no health system for player in this version)
+  }
+}
+
+// ── raycast ──
+function raycastBlock(){
+  const dir=new THREE.Vector3();
+  if(isMobile){
+    // use yaw/pitch for mobile
+    dir.set(-Math.sin(yaw)*Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw)*Math.cos(pitch));
+  } else {
+    camera.getWorldDirection(dir);
+  }
+  const origin=isMobile ? playerPos.clone().add(new THREE.Vector3(0,PLAYER_H-0.2,0)) : camera.position.clone();
+  const step=0.05;
+  let px=origin.x,py=origin.y,pz=origin.z;
+  let lastAir={x:Math.floor(px),y:Math.floor(py),z:Math.floor(pz)};
+  for(let d=0;d<REACH;d+=step){
+    px+=dir.x*step;py+=dir.y*step;pz+=dir.z*step;
+    const bx=Math.floor(px),by=Math.floor(py),bz=Math.floor(pz);
+    if(getBlock(bx,by,bz)){return{hit:{x:bx,y:by,z:bz},place:lastAir};}
+    lastAir={x:bx,y:by,z:bz};
+  }
+  return null;
+}
+
+// mob hit detection
+function raycastMob(){
+  const dir=new THREE.Vector3();
+  if(isMobile){
+    dir.set(-Math.sin(yaw)*Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw)*Math.cos(pitch));
+  } else {
+    camera.getWorldDirection(dir);
+  }
+  const origin=isMobile ? playerPos.clone().add(new THREE.Vector3(0,PLAYER_H-0.2,0)) : camera.position.clone();
+  let best=null,bestD=REACH;
+  for(const mob of mobs){
+    if(mob.dead) continue;
+    const mpos=mob.pos.clone().add(new THREE.Vector3(0,1,0));
+    const toMob=mpos.clone().sub(origin);
+    const t=toMob.dot(dir);
+    if(t<0||t>bestD) continue;
+    const closest=origin.clone().add(dir.clone().multiplyScalar(t));
+    const dist=closest.distanceTo(mpos);
+    if(dist<0.9){ best=mob; bestD=t; }
+  }
+  return best;
+}
+
+// ── selected block ──
+let selectedBlock=1;
+const slots=document.querySelectorAll('.slot');
+slots.forEach(s=>{
+  s.addEventListener('click',()=>{ selectedBlock=parseInt(s.dataset.block); updateSlots(); });
+  s.addEventListener('touchend',e=>{ e.preventDefault(); selectedBlock=parseInt(s.dataset.block); updateSlots(); });
+});
+function updateSlots(){ slots.forEach(s=>s.classList.toggle('active',parseInt(s.dataset.block)===selectedBlock)); }
+
+// ── keyboard ──
+window.addEventListener('keydown',e=>{
+  keys[e.code]=true;
+  const n=parseInt(e.code.replace('Digit',''));
+  if(n>=1&&n<=6){ selectedBlock=n; updateSlots(); }
+});
+window.addEventListener('keyup',e=>{ keys[e.code]=false; });
+
+// ── desktop mouse ──
+window.addEventListener('mousedown',e=>{
+  if(!locked) return;
+  doAction(e.button===0?'break':'place');
+});
+window.addEventListener('contextmenu',e=>e.preventDefault());
+
+function doAction(action){
+  if(action==='break'){
+    const mob=raycastMob();
+    if(mob){
+      mob.hp-=4;
+      updateHealthBar(mob);
+      if(mob.hp<=0){ removeMob(mob); return; }
+    }
+    const hit=raycastBlock();
+    if(!hit) return;
+    setBlock(hit.hit.x,hit.hit.y,hit.hit.z,0);
+    rebuildMeshes();
+  } else {
+    const hit=raycastBlock();
+    if(!hit) return;
+    const {x,y,z}=hit.place;
+    const cp=isMobile?playerPos:camera.position;
+    const playerOccupy=(x>=cp.x-PLAYER_W&&x<cp.x+PLAYER_W&&z>=cp.z-PLAYER_W&&z<cp.z+PLAYER_W&&y>=cp.y-PLAYER_H&&y<cp.y+0.5);
+    if(!playerOccupy){ setBlock(x,y,z,selectedBlock); rebuildMeshes(); }
+  }
+}
+
+// ── mobile joystick ──
+const joyKnob=document.getElementById('joystickKnob');
+const joyBase=document.getElementById('joystickBase');
+let joyActive=false, joyId=-1, joyDx=0, joyDy=0;
+const JOY_R=40;
+
+joyBase.addEventListener('touchstart',e=>{
+  e.preventDefault();
+  const t=e.changedTouches[0];
+  joyId=t.identifier; joyActive=true;
+},{ passive:false });
+
+window.addEventListener('touchmove',e=>{
+  for(const t of e.changedTouches){
+    if(t.identifier===joyId){
+      const rect=joyBase.getBoundingClientRect();
+      const cx=rect.left+rect.width/2, cy=rect.top+rect.height/2;
+      joyDx=t.clientX-cx; joyDy=t.clientY-cy;
+      const len=Math.sqrt(joyDx*joyDx+joyDy*joyDy);
+      if(len>JOY_R){ joyDx=joyDx/len*JOY_R; joyDy=joyDy/len*JOY_R; }
+      joyKnob.style.transform=`translate(${joyDx}px,${joyDy}px)`;
+    }
+    if(t.identifier===lookId){
+      const ddx=t.clientX-lookLastX, ddy=t.clientY-lookLastY;
+      yaw-=ddx*0.004; pitch-=ddy*0.004;
+      pitch=Math.max(-1.4,Math.min(1.4,pitch));
+      lookLastX=t.clientX; lookLastY=t.clientY;
+    }
+  }
+},{ passive:false });
+
+window.addEventListener('touchend',e=>{
+  for(const t of e.changedTouches){
+    if(t.identifier===joyId){ joyActive=false; joyId=-1; joyDx=0; joyDy=0; joyKnob.style.transform=''; }
+    if(t.identifier===lookId){ lookId=-1; }
+  }
+},{ passive:false });
+
+// ── mobile look (right zone) ──
+let lookId=-1, lookLastX=0, lookLastY=0;
+document.getElementById('rightTouchZone').addEventListener('touchstart',e=>{
+  e.preventDefault();
+  const t=e.changedTouches[0];
+  lookId=t.identifier; lookLastX=t.clientX; lookLastY=t.clientY;
+},{ passive:false });
+
+// ── mobile buttons ──
+document.getElementById('btnJump').addEventListener('touchstart',e=>{ e.preventDefault(); keys['Space']=true; },{ passive:false });
+document.getElementById('btnJump').addEventListener('touchend',  e=>{ e.preventDefault(); keys['Space']=false; },{ passive:false });
+document.getElementById('btnBreak').addEventListener('touchend', e=>{ e.preventDefault(); doAction('break'); },{ passive:false });
+document.getElementById('btnPlace').addEventListener('touchend', e=>{ e.preventDefault(); doAction('place'); },{ passive:false });
+
+// ── player movement ──
+function collidesWithWorld(pos){
+  const x1=pos.x-PLAYER_W,x2=pos.x+PLAYER_W,y1=pos.y-PLAYER_H,y2=pos.y+0.3,z1=pos.z-PLAYER_W,z2=pos.z+PLAYER_W;
+  for(let bx=Math.floor(x1);bx<=Math.floor(x2);bx++)
+    for(let by=Math.floor(y1);by<=Math.floor(y2);by++)
+      for(let bz=Math.floor(z1);bz<=Math.floor(z2);bz++)
+        if(getBlock(bx,by,bz))return true;
+  return false;
+}
+
+function spawnPlayer(){
+  const sx=Math.floor(WORLD_W/2),sz=Math.floor(WORLD_D/2);
+  let sy=MAX_H; while(sy>0&&!getBlock(sx,sy,sz))sy--;
+  playerPos.set(sx+0.5,sy+PLAYER_H+1,sz+0.5);
+  if(!isMobile){ plControls.getObject().position.copy(playerPos); }
+  else { camera.position.set(0,0,0); camPivot.position.copy(playerPos); }
+}
+
+// ── update camera (mobile) ──
+function applyMobileLook(){
+  camPivot.position.copy(playerPos).add(new THREE.Vector3(0,PLAYER_H-0.3,0));
+  camPivot.rotation.y=yaw;
+  camera.rotation.x=pitch;
+}
+
+// ── resize ──
+window.addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+// ── HUD ──
+const posInfo=document.getElementById('posInfo');
+const blockInfo=document.getElementById('blockInfo');
+const mobInfo=document.getElementById('mobInfo');
+
+// ── main loop ──
+const clock=new THREE.Clock();
+
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),0.05);
+
+  if(locked || isMobile){
+    const pos=isMobile ? playerPos : plControls.getObject().position;
+
+    // get move direction
+    let forward=new THREE.Vector3();
+    if(isMobile){
+      forward.set(-Math.sin(yaw),0,-Math.cos(yaw));
+    } else {
+      camera.getWorldDirection(forward); forward.y=0; forward.normalize();
+    }
+    const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).normalize();
+
+    const move=new THREE.Vector3();
+    if(isMobile && joyActive){
+      const jLen=Math.sqrt(joyDx*joyDx+joyDy*joyDy);
+      if(jLen>4){
+        move.add(forward.clone().multiplyScalar(-joyDy/JOY_R));
+        move.add(right.clone().multiplyScalar(joyDx/JOY_R));
+      }
+    } else {
+      if(keys['KeyW']||keys['ArrowUp'])    move.add(forward);
+      if(keys['KeyS']||keys['ArrowDown'])  move.sub(forward);
+      if(keys['KeyA']||keys['ArrowLeft'])  move.sub(right);
+      if(keys['KeyD']||keys['ArrowRight']) move.add(right);
+    }
+
+    const speed=keys['ShiftLeft']?10:5;
+    if(move.length()>0) move.normalize().multiplyScalar(speed);
+
+    vel.x=move.x; vel.z=move.z;
+    vel.y+=GRAVITY*dt;
+    if((keys['Space']||keys['KeyQ'])&&onGround){ vel.y=JUMP_VEL; onGround=false; }
+
+    // x
+    pos.x+=vel.x*dt;
+    if(collidesWithWorld(pos)){pos.x-=vel.x*dt;vel.x=0;}
+    // z
+    pos.z+=vel.z*dt;
+    if(collidesWithWorld(pos)){pos.z-=vel.z*dt;vel.z=0;}
+    // y
+    pos.y+=vel.y*dt;
+    if(collidesWithWorld(pos)){
+      if(vel.y<0)onGround=true;
+      pos.y-=vel.y*dt; vel.y=0;
+    } else onGround=false;
+    if(pos.y<PLAYER_H){pos.y=PLAYER_H;vel.y=0;onGround=true;}
+
+    if(isMobile) applyMobileLook();
+
+    // highlight
+    const hit=raycastBlock();
+    if(hit){
+      hlBox.position.set(hit.hit.x+.5,hit.hit.y+.5,hit.hit.z+.5); hlBox.visible=true;
+      const bt=getBlock(hit.hit.x,hit.hit.y,hit.hit.z);
+      blockInfo.textContent=`注目: ${BLOCK_NAMES[bt]||'?'}`;
+    } else { hlBox.visible=false; blockInfo.textContent='注目: -'; }
+
+    const p=isMobile?playerPos:camera.position;
+    posInfo.textContent=`座標: ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`;
+
+    // mob AI
+    const currentMobs=mobs.filter(m=>!m.dead);
+    for(const mob of currentMobs) updateMobAI(mob,dt,p);
+    // health bar always faces camera
+    for(const mob of currentMobs) mob.hbSprite && mob.hbSprite.lookAt(camera.getWorldPosition(new THREE.Vector3()));
+    mobInfo.textContent=`モブ: 羊${mobs.filter(m=>!m.dead&&m.type==='sheep').length} 牛${mobs.filter(m=>!m.dead&&m.type==='cow').length} ゾンビ${mobs.filter(m=>!m.dead&&m.type==='zombie').length}`;
+  }
+
+  renderer.render(scene,camera);
+}
+
+// ── init ──
+generateTerrain();
+rebuildMeshes();
+spawnPlayer();
+spawnInitialMobs();
+animate();
+</script>
+</body>
+</html>
